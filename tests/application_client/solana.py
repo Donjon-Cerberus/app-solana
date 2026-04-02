@@ -29,6 +29,7 @@ class INS(IntEnum):
     INS_GET_CHALLENGE = 0x20
     INS_TRUSTED_INFO = 0x21
     INS_DYNAMIC_TOKEN = 0x22
+    INS_TRANSACTION_CHECK = 0x23
 
 
 CLA = 0xE0
@@ -50,6 +51,7 @@ STATUS_OK = 0x9000
 
 class STRUCTURE_TYPE(IntEnum):
     TRUSTED_NAME = 0x03
+    TRANSACTION_CHECK = 0x09
     DYNAMIC_TOKEN = 0x90
     SOLANA_SWAP_TEMPLATE = 0x0a
 
@@ -82,6 +84,7 @@ class ErrorType:
     INVALID_INSTRUCTION_DESCRIPTOR = 0x6b00
     INVALID_TRUSTED_INFO = 0x6c00
     INVALID_DYNAMIC_TOKEN = 0x6ca0
+    INVALID_TRANSACTION_CHECK = 0x6cb0
     UNIMPLEMENTED_INSTRUCTION = 0x6d00
     SOLANA_SUMMARY_FINALIZE_FAILED = 0x6f00
     SOLANA_SUMMARY_UPDATE_FAILED = 0x6f01
@@ -169,6 +172,19 @@ class InstructionDescriptorTag(IntEnum):
     ASSET_ATA_INDEX = 0x97
     RECIPIENT_ACCOUNT_INDEX = 0x98
     RECIPIENT_ATA_INDEX = 0x99
+    DER_SIGNATURE = 0x15
+
+class TransactionCheckTag(IntEnum):
+    STRUCTURE_TYPE = 0x01
+    VERSION = 0x02
+    ADDRESS = 0x22
+    CHAIN_ID = 0x23
+    TX_HASH = 0x27
+    NORMALIZED_RISK = 0x80
+    NORMALIZED_CATEGORY = 0x81
+    PROVIDER_MSG = 0x82
+    TINY_URL = 0x83
+    SIMULATION_TYPE = 0x84
     DER_SIGNATURE = 0x15
 
 def _extend_and_serialize_multiple_derivations_paths(derivations_paths: List[bytes]):
@@ -409,6 +425,66 @@ class SolanaClient:
                                               bytes.fromhex(cert_apdu))
 
         self._exchange_split(CLA, INS.INS_DYNAMIC_TOKEN, P1_NON_CONFIRM, payload)
+
+
+    def provide_transaction_check(self,
+                                  address: bytes,
+                                  tx_hash: bytes,
+                                  chain_id: int,
+                                  risk: int,
+                                  category: int,
+                                  tiny_url: str,
+                                  provider_msg: str = ""):
+        payload = format_tlv(TransactionCheckTag.STRUCTURE_TYPE, STRUCTURE_TYPE.TRANSACTION_CHECK)
+        payload += format_tlv(TransactionCheckTag.VERSION, 1)
+        payload += format_tlv(TransactionCheckTag.SIMULATION_TYPE, 0x00)  # TRANSACTION
+        payload += format_tlv(TransactionCheckTag.ADDRESS, address)
+        payload += format_tlv(TransactionCheckTag.TX_HASH, tx_hash)
+        payload += format_tlv(TransactionCheckTag.NORMALIZED_RISK, risk)
+        payload += format_tlv(TransactionCheckTag.NORMALIZED_CATEGORY, category)
+        payload += format_tlv(TransactionCheckTag.TINY_URL, tiny_url)
+        payload += format_tlv(TransactionCheckTag.CHAIN_ID, chain_id.to_bytes(8, 'big'))
+        if provider_msg:
+            payload += format_tlv(TransactionCheckTag.PROVIDER_MSG, provider_msg)
+        payload += format_tlv(TransactionCheckTag.DER_SIGNATURE, sign_data(Key.TRANSACTION_CHECK, payload))
+
+        # Send PKI certificate
+        if self._pki_client is None:
+            print(f"Ledger-PKI Not supported on '{self._client.firmware.name}'")
+        else:
+            # pylint: disable=line-too-long
+            if self._client.firmware == Firmware.NANOSP:
+                cert_apdu = "0101010201021104000000021201001302000214010116040000000020125472616E73616374696F6E5F436865636B733002000531010A320121332102A231828B49232F59C8B6E8AFDEEC157DB09445B9B3A9E5761DE531B733D1F68B34010135010315463044022069ECE142E9C5E715E7145DD92C3B8958C6D558102ECA43F10C1163ADB04D554A02206B386D589AEDE6C27448B72A1A7994F76D16293503B9B90AB9D642605E09C663"  # noqa: E501
+            elif self._client.firmware == Firmware.NANOX:
+                cert_apdu = "0101010201021104000000021201001302000214010116040000000020125472616E73616374696F6E5F436865636B733002000531010A320121332102A231828B49232F59C8B6E8AFDEEC157DB09445B9B3A9E5761DE531B733D1F68B34010135010215473045022100B2689F8312468D87F20D4F97858E8B967493D93FEE885DD81F1417AC8158901202205F9F369DF9A5FC93CBC41D349ED46E5738CBF57C704CD5E25CC73A7DD2739AC5"  # noqa: E501
+            elif self._client.firmware == Firmware.STAX:
+                cert_apdu = "0101010201021104000000021201001302000214010116040000000020125472616E73616374696F6E5F436865636B733002000531010A320121332102A231828B49232F59C8B6E8AFDEEC157DB09445B9B3A9E5761DE531B733D1F68B340101350104154630440220583F8E7DB23F309CA5B14F84922AD981DCB46F0EF4708CE17168454704325EF7022018E76428892E4AFB4BB4C7F22834550D90FF0D96EE96FD517FEACA059836F954"  # noqa: E501
+            elif self._client.firmware == Firmware.FLEX:
+                cert_apdu = "0101010201021104000000021201001302000214010116040000000020125472616E73616374696F6E5F436865636B733002000531010A320121332102A231828B49232F59C8B6E8AFDEEC157DB09445B9B3A9E5761DE531B733D1F68B34010135010515473045022100C7A1F24DDBDD4A3495BFFD3FCF99CC22F6FF9F7DFF033274F7DC02D0FFCA84B302205877DC3402B3D263D498AD6D3A407D067ACEEE8BA603D820F7E215CB529BECEF"  # noqa: E501
+            elif self._client.firmware == Firmware.APEX_P:
+                cert_apdu = "0101010201021104000000021201001302000214010116040000000020125472616E73616374696F6E5F436865636B733002000531010A320121332102A231828B49232F59C8B6E8AFDEEC157DB09445B9B3A9E5761DE531B733D1F68B34010135010615473045022100A6BBE5BA04DA973F235C44E064CCFA6A1E0FF8A47F398C7FF37F5795DA5220FA0220290244C3A478BC59D2799BEEB71AEB87E879AE7AC22913541C8AE6EA975920CA"  # noqa: E501
+            # pylint: enable=line-too-long
+
+            self._pki_client.send_certificate(CertificatePubKeyUsage.CERTIFICATE_PUBLIC_KEY_USAGE_TX_SIMU_SIGNER,
+                                              bytes.fromhex(cert_apdu))
+
+        self._exchange_split(CLA, INS.INS_TRANSACTION_CHECK, P1_NON_CONFIRM, payload)
+
+    def send_async_transaction_check_opt_in(self):
+        """Send a Transaction Check opt-in APDU (P1=0x01). Response is async (user interaction)."""
+        # Send P1=0x01 with a dummy byte payload (APDU layer requires non-empty data)
+        return self._client.exchange_async(CLA, INS.INS_TRANSACTION_CHECK, P1_CONFIRM, P2_NONE, bytes([0x00]))
+
+    def request_transaction_check_opt_in(self) -> bytes:
+        """Send a Transaction Check opt-in APDU (P1=0x01) synchronously.
+        Returns the response data (1 byte: tx_check_enable state)."""
+        rapdu: RAPDU = self._client.exchange(CLA, INS.INS_TRANSACTION_CHECK, P1_CONFIRM, P2_NONE, bytes([0x00]))
+        return rapdu.data
+
+
+    def get_app_configuration(self) -> bytes:
+        rapdu: RAPDU = self._client.exchange(CLA, INS.INS_GET_APP_CONFIGURATION, P1_NON_CONFIRM, P2_NONE)
+        return rapdu.data
 
 
     def get_challenge(self) -> bytes:
